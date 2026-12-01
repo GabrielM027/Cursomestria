@@ -111,6 +111,9 @@ export default function CopaHome({
   const finalGames = fixtures.filter(
     fixture => fixture.stage === "final"
   ).length;
+  const decidingFinal = fixtures.find(fixture => fixture.stage === "final" && fixture.winnerEntrantId != null);
+  const champion = decidingFinal?.winnerEntrantId === decidingFinal?.homeEntrantId
+    ? decidingFinal?.home : decidingFinal?.away;
 
   return (
     <section
@@ -118,15 +121,20 @@ export default function CopaHome({
       aria-label="Próximo confronto e chaveamento da Copa"
     >
       <div className="club-container">
-        {nextFixture?.home && nextFixture.away ? (
+        {copa.status === "completed" ? (
+          <article className="copa-next-match copa-next-match--champion" aria-labelledby={titleId}>
+            <Trophy size={32} aria-hidden="true" />
+            <p className="copa-next-match__round">Final · {finalGames === 1 ? "Jogo único" : "Ida e volta"}</p>
+            <h1 id={titleId}>{champion ? "Campeão da Copa" : "Copa concluída"}</h1>
+            {champion && <Captain entrant={champion} />}
+          </article>
+        ) : nextFixture?.home && nextFixture.away ? (
           <article className="copa-next-match" aria-labelledby={titleId}>
             <header className="copa-next-match__heading">
               <p className="copa-next-match__round">
-                {STAGE_LABELS[nextFixture.stage] || nextFixture.stage} · Jogo{" "}
-                {nextFixture.slotNumber}
-                {nextFixture.stage === "final" && finalGames > 1
-                  ? ` de ${finalGames}`
-                  : ""}
+                {STAGE_LABELS[nextFixture.stage] || nextFixture.stage} · {nextFixture.stage === "final"
+                  ? finalGames === 1 ? "Jogo único" : nextFixture.slotNumber === 1 ? "Ida · Jogo 1 de 2" : "Volta · Jogo 2 de 2"
+                  : `Jogo ${nextFixture.slotNumber}`}
               </p>
               <h1 id={titleId}>Próximo confronto</h1>
               <p className="copa-next-match__date">
