@@ -129,6 +129,9 @@ a { color: inherit; text-decoration: none; }
 .copa-next-match__pause { margin: 0; color: var(--gold); font-size: 13px; line-height: 1.5; text-align: center; }
 .copa-next-match--waiting { min-height: 160px; place-items: center; align-content: center; color: var(--gold); text-align: center; }
 .copa-next-match--waiting > p { margin: 0; color: #c7b9bc; font-size: 14px; line-height: 1.5; }
+.copa-next-match--champion { place-items: center; color: var(--gold); text-align: center; }
+.copa-next-match--champion .copa-next-match__team { display: grid; justify-items: center; gap: 8px; width: min(100%, 320px); }
+.copa-next-match--champion .copa-next-match__team > * { grid-column: 1; }
 .copa-bracket { min-width: 0; border: 1px solid rgba(234,203,130,.28); border-radius: 23px; padding: 24px; background: linear-gradient(135deg, rgba(31,20,23,.97), rgba(10,9,11,.96)); box-shadow: 0 24px 60px rgba(0,0,0,.22); }
 .copa-bracket__heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
 .copa-bracket__heading h2 { margin: 0; color: #fff7ef; font-size: 24px; font-weight: 700; line-height: 1.25; }

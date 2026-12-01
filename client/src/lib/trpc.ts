@@ -27,15 +27,16 @@ import {
   postponeCopaTournament,
   resolveCopaFixture,
   setCopaTournamentStatus,
+  setCopaFinalFormat,
   updateCopaFixture,
   searchFootballBadge,
   setAdminAccountActive,
   uploadMedia,
 } from "./amigosData";
 
-const queryHook = (key: (input: any) => unknown[], fn: (input: any) => Promise<any>) => ({
+const queryHook = (key: (input: any) => unknown[], fn: (input: any) => Promise<any>, defaults: any = {}) => ({
   useQuery(input?: any, options?: any): any {
-    return useQuery<any>({ queryKey: key(input), queryFn: () => fn(input), ...(options ?? {}) });
+    return useQuery<any>({ queryKey: key(input), queryFn: () => fn(input), ...defaults, ...(options ?? {}) });
   },
 });
 
@@ -62,7 +63,9 @@ export const trpc = {
       },
     };
   },
-  club: { publicData: queryHook(() => ["club", "publicData"], () => getPublicClubData()) },
+  club: { publicData: queryHook(() => ["club", "publicData"], () => getPublicClubData(), {
+    refetchInterval: (query: any) => ["active", "paused"].includes(query.state.data?.copa?.status) ? 30_000 : false,
+  }) },
   adminAuth: {
     me: queryHook(() => ["adminAuth", "me"], () => requireAdmin()),
     login: mutationHook(loginAdmin),
@@ -84,6 +87,7 @@ export const trpc = {
     copa: {
       create: mutationHook(createCopaTournament),
       setStatus: mutationHook(setCopaTournamentStatus),
+      setFinalFormat: mutationHook(setCopaFinalFormat),
       updateFixture: mutationHook(updateCopaFixture),
       postpone: mutationHook(postponeCopaTournament),
       resolveFixture: mutationHook(resolveCopaFixture),

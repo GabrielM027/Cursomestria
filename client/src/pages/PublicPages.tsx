@@ -116,7 +116,7 @@ export function StandingsPage() {
 export function CopaPage() {
   const { data, isLoading } = trpc.club.publicData.useQuery();
   if (isLoading || !data) return <Loading />;
-  return <ClubShell>{data.home.copa ? <CopaHome copa={data.home.copa} formatDate={formatDate} /> : <><PageHero label="Modo Copa" title="Copa do AMIGOS">Os oito melhores dos Pontos Corridos entram no mata-mata em busca da taça.</PageHero><section className="section section--dark"><div className="club-container"><Empty title="A Copa ainda não começou" icon={<Trophy />}>Quando a organização iniciar a Copa, o chaveamento e os próximos confrontos aparecerão aqui.</Empty></div></section></>}</ClubShell>;
+  return <ClubShell>{data.copa ? <CopaHome copa={data.copa} formatDate={formatDate} /> : <><PageHero label="Modo Copa" title="Copa do AMIGOS">Os oito melhores dos Pontos Corridos entram no mata-mata em busca da taça.</PageHero><section className="section section--dark"><div className="club-container"><Empty title="A Copa ainda não começou" icon={<Trophy />}>Quando a organização iniciar a Copa, o chaveamento e os próximos confrontos aparecerão aqui.</Empty></div></section></>}</ClubShell>;
 }
 
 function SelectionPlayer({ slot }: { slot: any }) {

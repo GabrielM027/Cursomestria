@@ -1,6 +1,7 @@
 import { supabase, supabaseConfigured } from "./supabase";
 import { normalizeSponsorPresentation } from "./sponsors";
 import type { CopaCorrectionState, CopaMatchChanges } from "./copaCorrection";
+import { getCopaFinalFormat, type CopaFinalFormat } from "./copaFormat";
 
 type TeamColor = "black" | "red";
 type ScoringMatch = {
@@ -193,7 +194,7 @@ function addDays(dateValue: string, days: number) {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
 }
 
-export function buildCopaFixturePlan(entrants: CopaPlanEntrant[], startDate: string, includeThirdPlace = false, _random = Math.random): CopaFixturePlan[] {
+export function buildCopaFixturePlan(entrants: CopaPlanEntrant[], startDate: string, includeThirdPlace = false, _random = Math.random, finalFormat: CopaFinalFormat = "two_legged"): CopaFixturePlan[] {
   if (entrants.length !== 8) throw new Error("A Copa precisa de exatamente oito classificados.");
   const classified = entrants.map((entrant, index) => ({ ...entrant, seed: entrant.seed ?? index + 1 })).sort((first, second) => first.seed - second.seed);
   const quarterfinalPairs = [[0, 7], [1, 6], [2, 5], [3, 4]];
@@ -202,8 +203,8 @@ export function buildCopaFixturePlan(entrants: CopaPlanEntrant[], startDate: str
     { stage: "semifinal", slotNumber: 1, scheduledDate: addDays(startDate, 28), homeEntrantId: null, awayEntrantId: null },
     { stage: "semifinal", slotNumber: 2, scheduledDate: addDays(startDate, 35), homeEntrantId: null, awayEntrantId: null },
     { stage: "final", slotNumber: 1, scheduledDate: addDays(startDate, 42), homeEntrantId: null, awayEntrantId: null },
-    { stage: "final", slotNumber: 2, scheduledDate: addDays(startDate, 49), homeEntrantId: null, awayEntrantId: null },
   );
+  if (finalFormat === "two_legged") fixtures.push({ stage: "final", slotNumber: 2, scheduledDate: addDays(startDate, 49), homeEntrantId: null, awayEntrantId: null });
   if (includeThirdPlace) fixtures.push({ stage: "third_place", slotNumber: 1, scheduledDate: addDays(startDate, 42), homeEntrantId: null, awayEntrantId: null });
   return fixtures;
 }
@@ -512,7 +513,7 @@ function isSameCopaDraftOrder(currentEntrants: Array<{ playerId: number; seed: n
   return currentEntrants.length === qualified.length && qualified.every(entrant => currentEntrants.some(current => current.playerId === entrant.playerId && current.seed === entrant.seed));
 }
 
-async function synchronizeCopaDraft(tournament: { id: number; status: string; startDate: string }, standings: CopaQualifiedPlayer[]) {
+async function synchronizeCopaDraft(tournament: { id: number; status: string; startDate: string; finalFormat?: CopaFinalFormat }, standings: CopaQualifiedPlayer[]) {
   if (tournament.status !== "draft") return { qualified: [] as CopaDraftEntrantPayload[], rebuiltBracket: false };
   const qualified = buildCopaDraftEntrants(standings);
   const [entrantsResult, fixturesResult] = await Promise.all([
@@ -546,7 +547,7 @@ async function synchronizeCopaDraft(tournament: { id: number; status: string; st
   if (currentEntrants.length) fail((await supabase.from(TABLES.copaEntrants).delete().eq("tournamentId", tournament.id)).error);
   const insertedResult = await supabase.from(TABLES.copaEntrants).insert(qualified.map(entrant => ({ tournamentId: tournament.id, ...entrant }))).select("id,seed");
   fail(insertedResult.error);
-  const fixtureRows = buildCopaFixturePlan(insertedResult.data ?? [], tournament.startDate).map(fixture => {
+  const fixtureRows = buildCopaFixturePlan(insertedResult.data ?? [], tournament.startDate, false, Math.random, getCopaFinalFormat(tournament, currentFixtures)).map(fixture => {
     const previous = fixturesBySlot.get(`${fixture.stage}-${fixture.slotNumber}`);
     return { ...fixture, tournamentId: tournament.id, status: previous?.status === "postponed" ? "postponed" : "scheduled", scheduledDate: previous?.scheduledDate ?? fixture.scheduledDate, notes: previous?.notes ?? null };
   });
@@ -555,22 +556,36 @@ async function synchronizeCopaDraft(tournament: { id: number; status: string; st
   return { qualified, rebuiltBracket: true };
 }
 
-export async function createCopaTournament(input: { title: string; startDate: string }) {
+export async function createCopaTournament(input: { title: string; startDate: string; finalFormat?: CopaFinalFormat }) {
   const admin = await requireAdmin();
   if (!admin) throw new Error("Faça login com uma conta administrativa.");
   const club = await getPublicClubData();
   if (!club.activeSeason) throw new Error("Ative uma temporada antes de criar a Copa.");
   const classified = buildCopaDraftEntrants(club.standings);
-  const tournamentResult = await supabase.from(TABLES.copaTournaments).insert({ seasonId: club.activeSeason.id, title: input.title.trim() || `Copa ${club.activeSeason.year}`, status: "draft", startDate: input.startDate, createdBy: admin.userId }).select("*").single();
+  const finalFormat = input.finalFormat ?? "two_legged";
+  const tournamentResult = await supabase.from(TABLES.copaTournaments).insert({ seasonId: club.activeSeason.id, title: input.title.trim() || `Copa ${club.activeSeason.year}`, status: "draft", startDate: input.startDate, finalFormat, createdBy: admin.userId }).select("*").single();
   fail(tournamentResult.error);
   const tournament = tournamentResult.data!;
   const entrantsPayload = classified.map(entrant => ({ tournamentId: tournament.id, ...entrant }));
   const entrantsResult = await supabase.from(TABLES.copaEntrants).insert(entrantsPayload).select("id,seed");
   fail(entrantsResult.error);
-  const fixtures = buildCopaFixturePlan(entrantsResult.data ?? [], input.startDate).map(fixture => ({ ...fixture, tournamentId: tournament.id, status: "scheduled" }));
+  const fixtures = buildCopaFixturePlan(entrantsResult.data ?? [], input.startDate, false, Math.random, finalFormat).map(fixture => ({ ...fixture, tournamentId: tournament.id, status: "scheduled" }));
   fail((await supabase.from(TABLES.copaFixtures).insert(fixtures)).error);
-  await writeCopaAudit(tournament.id, "created", "Copa criada em rascunho com os oito melhores dos pontos corridos.", null, { classifiedPlayerIds: classified.map(entrant => entrant.playerId), startDate: input.startDate });
+  await writeCopaAudit(tournament.id, "created", "Copa criada em rascunho com os oito melhores dos pontos corridos.", null, { classifiedPlayerIds: classified.map(entrant => entrant.playerId), startDate: input.startDate, finalFormat });
   return tournament;
+}
+
+export async function setCopaFinalFormat(input: { tournamentId: number; finalFormat: CopaFinalFormat; expectedUpdatedAt: string; homePenaltyScore?: number; awayPenaltyScore?: number }) {
+  if (!await requireAdmin()) throw new Error("Faça login com uma conta administrativa.");
+  const result = await supabase.rpc("set_copa_final_format", {
+    p_tournament_id: input.tournamentId,
+    p_final_format: input.finalFormat,
+    p_expected_updated_at: input.expectedUpdatedAt,
+    p_home_penalty: input.homePenaltyScore ?? null,
+    p_away_penalty: input.awayPenaltyScore ?? null,
+  });
+  fail(result.error);
+  return result.data;
 }
 
 export async function setCopaTournamentStatus(input: { tournamentId: number; status: "active" | "paused" | "cancelled" | "completed"; reason?: string }) {

@@ -46,10 +46,10 @@ function Participant({ entrant, score, winner }: { entrant?: Entrant | null; sco
   </div>;
 }
 
-function Match({ fixture, formatDate }: { fixture: Fixture; formatDate: DateFormatter }) {
+function Match({ fixture, formatDate, singleFinal = false }: { fixture: Fixture; formatDate: DateFormatter; singleFinal?: boolean }) {
   const completed = fixture.status === "completed";
   const hasPenalties = completed && fixture.homePenaltyScore != null && fixture.awayPenaltyScore != null;
-  const label = fixture.stage === "semifinal" ? `Semifinal ${fixture.slotNumber}` : `Jogo ${fixture.slotNumber}`;
+  const label = fixture.stage === "final" ? (singleFinal ? "Jogo único" : fixture.slotNumber === 1 ? "Ida" : "Volta") : fixture.stage === "semifinal" ? `Semifinal ${fixture.slotNumber}` : `Jogo ${fixture.slotNumber}`;
   return <article className={`copa-tree__match copa-tree__match--${fixture.status}`} data-bracket-node={`fixture-${fixture.id}`} aria-label={`${fixture.stage === "quarterfinal" ? "Quartas de final · " : fixture.stage === "final" ? "Final · " : ""}${label}`}>
     <header className="copa-tree__match-meta"><span>{label}</span><time dateTime={fixture.scheduledDate}>{formatDate(fixture.scheduledDate)}</time></header>
     <div className="copa-tree__participants">
@@ -115,16 +115,16 @@ export default function CopaBracket({ copa, formatDate }: { copa: { status: stri
   }, [fixtures]);
 
   return <section className="copa-bracket" aria-labelledby={titleId}>
-    <div className="copa-bracket__heading"><h2 id={titleId}>Chaveamento</h2><span>{copa.status === "paused" ? "Pausada" : "Ao vivo"}</span></div>
+    <div className="copa-bracket__heading"><h2 id={titleId}>Chaveamento</h2><span>{copa.status === "completed" ? "Concluída" : copa.status === "paused" ? "Pausada" : "Ao vivo"}</span></div>
     {scrollable && <p className="copa-tree__scroll-hint" id={hintId}><ArrowLeftRight size={16} aria-hidden="true" /> Deslize para acompanhar até a final</p>}
     <div className="copa-tree__viewport" ref={viewportRef} tabIndex={scrollable ? 0 : undefined} role="region" aria-label="Árvore de confrontos da Copa" aria-describedby={scrollable ? hintId : undefined}>
       <div className="copa-tree" ref={treeRef}>
         <svg className="copa-tree__connections" aria-hidden="true" focusable="false">{paths.map((path, index) => <path key={index} d={path} />)}</svg>
         {rounds.map(round => <section className={`copa-tree__round copa-tree__round--${round.stage}`} key={round.stage}>
-          <header className="copa-tree__round-heading"><h3>{round.stage === "final" && <Trophy size={20} aria-hidden="true" />}{round.title}</h3><span>{round.fixtures.length} {round.stage === "final" ? (round.fixtures.length === 1 ? "jogo" : "jogos") : "confrontos"}</span></header>
+          <header className="copa-tree__round-heading"><h3>{round.stage === "final" && <Trophy size={20} aria-hidden="true" />}{round.title}</h3><span>{round.stage === "final" ? (round.fixtures.length === 1 ? "Jogo único" : "Ida e volta") : `${round.fixtures.length} confrontos`}</span></header>
           <div className="copa-tree__round-matches">
             {round.stage === "final" && round.fixtures.length > 0
-              ? <div className="copa-tree__final-series" data-bracket-node="final-series">{round.fixtures.map(fixture => <Match key={fixture.id} fixture={fixture} formatDate={formatDate} />)}</div>
+              ? <div className="copa-tree__final-series" data-bracket-node="final-series">{round.fixtures.map(fixture => <Match key={fixture.id} fixture={fixture} formatDate={formatDate} singleFinal={round.fixtures.length === 1} />)}</div>
               : round.fixtures.map(fixture => <Match key={fixture.id} fixture={fixture} formatDate={formatDate} />)}
             {round.fixtures.length === 0 && <p className="copa-tree__empty">Confrontos a definir</p>}
           </div>

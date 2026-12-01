@@ -104,7 +104,12 @@ try {
   for (const file of (await readdir(`${root}supabase/migrations`))
     .filter(file => file.endsWith(".sql"))
     .sort()) {
-    await db.exec(await readFile(`${root}supabase/migrations/${file}`, "utf8"));
+    const sql = await readFile(`${root}supabase/migrations/${file}`, "utf8");
+    try { await db.exec(sql); } catch (error) {
+      console.error(`Migration: ${file}, position: ${error.position ?? "unknown"}`);
+      if (error.position) console.error(sql.slice(Math.max(0, Number(error.position) - 100), Number(error.position) + 100));
+      throw error;
+    }
   }
   await test("fotos após correção: UPDATE salva Melhor/Pior sem alterar resultado ou estatísticas", async () => {
     await completeQuarter();
@@ -859,6 +864,119 @@ try {
     );
     await db.exec("set role anon");
     await reject(() => state(), /permission denied/);
+  });
+  async function format(value, home = null, away = null, expected = null) {
+    const revision = expected ?? await scalar('select "updatedAt"::text from public."copaTournaments" where id=1');
+    return scalar("select public.set_copa_final_format(1,$1,$2,$3,$4)", [value,revision,home,away]);
+  }
+  async function sportsData() {
+    const output = {};
+    for (const table of ["players","copaEntrants","matches","matchParticipants","matchGoals","roundHighlights"]) {
+      output[table] = await query(`select * from public."${table}" order by id`);
+    }
+    return output;
+  }
+  await test("formato: jogo único preserva classificados, datas, partidas e estatísticas", async () => {
+    await completeQuarter();
+    const before = await sportsData();
+    const fixtures = await query('select * from public."copaFixtures" where id<>108 order by id');
+    const frozen = await scalar('select "standingsFrozenAt"::text from public."copaTournaments" where id=1');
+    await format("single");
+    assert.deepEqual(await sportsData(), before);
+    assert.deepEqual(await query('select * from public."copaFixtures" order by id'), fixtures);
+    assert.equal(await scalar('select "standingsFrozenAt"::text from public."copaTournaments" where id=1'), frozen);
+    const audit = await query(`select * from public."copaAuditLogs" where action='final_format_changed'`);
+    assert.equal(audit.length, 1);
+    assert.equal(audit[0].beforeData.fixtures.length, 8);
+    assert.equal(audit[0].afterData.fixtures.length, 7);
+    assert.equal(audit[0].performedBy, ADMIN);
+  });
+  await test("formato: ida e volta recria somente a volta, sete dias depois", async () => {
+    await seed();
+    await format("single");
+    const before = await sportsData();
+    const first = await query('select * from public."copaFixtures" where id=107');
+    await format("two_legged");
+    const second = (await query(`select * from public."copaFixtures" where stage='final' and "slotNumber"=2`))[0];
+    assert.equal(new Date(second.scheduledDate).toISOString().slice(0,10), "2099-02-22");
+    assert.equal(second.homeEntrantId, 201);
+    assert.equal(second.awayEntrantId, 202);
+    assert.equal(second.status, "scheduled");
+    assert.deepEqual(await sportsData(), before);
+    assert.deepEqual(await query('select * from public."copaFixtures" where id=107'), first);
+  });
+  await test("formato: final única define campeão e permite correção com histórico", async () => {
+    await seed();
+    await format("single");
+    await addMatch(307,107,3,1);
+    assert.equal((await state(107,307)).data.tournament.status,"completed");
+    assert.equal((await state(107,307)).data.fixtures.find(f=>f.id===107).winnerEntrantId,201);
+    await apply(107,307,{redScore:4});
+    assert.equal((await state(107,307)).data.fixtures.find(f=>f.id===107).winnerEntrantId,202);
+    await reject(()=>format("two_legged"),/rascunho, ativa ou pausada/);
+  });
+  await test("formato: empate no jogo único exige pênaltis antes de encerrar", async () => {
+    await seed(); await format("single"); await addMatch(307,107,2,2,false);
+    await reject(()=>apply(107,307,{},false),/pênaltis/);
+    await apply(107,307,{homePenaltyScore:4,awayPenaltyScore:5},false);
+    const final = (await state(107,307)).data.fixtures.find(f=>f.id===107);
+    assert.equal(final.winnerEntrantId,202);
+    assert.equal(final.awayPenaltyScore,5);
+  });
+  await test("formato: primeira final já concluída vira jogo único sem alterar placar/votos", async () => {
+    await seed(); await addMatch(307,107,1,3);
+    const before = await sportsData();
+    await format("single");
+    const data = (await state(107,307)).data;
+    assert.equal(data.tournament.status,"completed");
+    assert.equal(data.fixtures.find(f=>f.id===107).winnerEntrantId,202);
+    assert.equal(data.fixtures.filter(f=>f.stage==="final").length,1);
+    assert.deepEqual(await sportsData(),before);
+  });
+  await test("formato: empate em ida concluída reverte toda a troca se faltarem pênaltis", async () => {
+    await seed(); await addMatch(307,107,2,2);
+    const before = await state(107,307);
+    await reject(()=>format("single"),/pênaltis/);
+    await reject(()=>format("single",4,4),/pênaltis/);
+    await reject(()=>format("single",-1,4),/inteiro não negativo/);
+    assert.deepEqual(await state(107,307),before);
+    await format("single",4,3);
+    assert.equal((await state(107,307)).data.fixtures.find(f=>f.id===107).winnerEntrantId,201);
+  });
+  await test("formato: volta com partida vinculada impede remoção mesmo sem encerramento", async () => {
+    await seed(); await addMatch(308,108,1,2,false);
+    await db.exec('update public.matches set "copaFixtureId"=108 where id=308');
+    const before = await state(108,308);
+    await reject(()=>format("single"),/volta já tem partida/);
+    assert.deepEqual(await state(108,308),before);
+  });
+  await test("formato: recusa versão antiga, opção inválida e Copa cancelada sem alterações", async () => {
+    await seed(); const before = await state();
+    await reject(()=>format("single",null,null,"2000-01-01"),/outro administrador/);
+    await reject(()=>format("three_legs"),/jogo único ou ida e volta/);
+    assert.deepEqual(await state(),before);
+    await db.exec(`update public."copaTournaments" set status='cancelled' where id=1`);
+    await reject(()=>format("single"),/rascunho, ativa ou pausada/);
+  });
+  await test("formato: permite alterar rascunho e Copa pausada sem ativar nem descongelar", async () => {
+    await seed();
+    for (const status of ["draft","paused"]) {
+      await db.query('update public."copaTournaments" set status=$1 where id=1',[status]);
+      await format("single");
+      assert.equal(await scalar('select status from public."copaTournaments" where id=1'),status);
+      await format("two_legged");
+    }
+  });
+  await test("formato: somente administrador ativo pode salvar", async () => {
+    await seed();
+    await db.exec(`select set_config('request.jwt.claim.sub','${OTHER}',false)`);
+    await reject(()=>format("single",null,null,"2099-01-01"),/administrativa ativa/);
+    await db.exec("reset role");
+    await db.query('update public."adminProfiles" set "isActive"=false where "userId"=$1',[ADMIN]);
+    await db.exec(`set role authenticated; select set_config('request.jwt.claim.sub','${ADMIN}',false)`);
+    await reject(()=>format("single",null,null,"2099-01-01"),/administrativa ativa/);
+    await db.exec("set role anon");
+    await reject(()=>scalar("select public.set_copa_final_format(1,'single',now())"),/permission denied/);
   });
   console.log(
     `\n${passed} testes de banco passaram; nenhum acesso a produção.`
